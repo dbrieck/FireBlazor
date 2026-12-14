@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disk, and re-initializes Firestore. Called automatically on sign-out when persistent local cache
   is enabled so a prior account's data does not survive an in-place account switch.
 
+### Changed
+
+- **Dependencies** - `Microsoft.AspNetCore.*` / `Microsoft.Extensions.*` 10.0.9 → 10.0.16, which moves the
+  transitive `Microsoft.Extensions.Validation` past the high-severity advisory GHSA-rqwp-67g9-2w53, and
+  `Google.Cloud.Firestore` 4.2.0 → 4.7.0. Test project: xunit 2.9.3, Microsoft.NET.Test.Sdk 17.14.2,
+  coverlet.collector 6.0.4.
+- **Sample** - `FireBlazor.Sample.Wasm` now targets net10.0 (it could not restore against the net10.0
+  library), and `FirestoreRealtime.razor` awaits the `Func<ValueTask>` unsubscribe handles that `OnSnapshot`
+  returns.
+
 ### Fixed
 
 - **WASM `Where` mistranslated comparisons on `Nullable<T>` and enum members** - the compiler lifts the
