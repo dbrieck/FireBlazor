@@ -9,6 +9,7 @@ bld/
 [Bb]uild/
 [Oo]ut/
 docs/*
+!docs/api-coverage.md
 
 # Visual Studio
 .vs/
