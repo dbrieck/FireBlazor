@@ -15,6 +15,13 @@ public sealed class FakeFirebaseAuth : IFirebaseAuth
     private FirebaseUser? _currentUser;
     private FirebaseError? _simulatedError;
     private Func<FirebaseUser, string>? _tokenGenerator;
+    private readonly Dictionary<string, FirebaseUser> _customTokens = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FirebaseUser> _serverUsers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyDictionary<string, object?>> _customClaims = new(StringComparer.Ordinal);
+    private readonly List<(string Uid, string? ContinueUrl)> _emailVerificationsSent = [];
+
+    /// <summary>Verification emails "sent" by <see cref="SendEmailVerificationAsync"/>, oldest first.</summary>
+    public IReadOnlyList<(string Uid, string? ContinueUrl)> EmailVerificationsSent => _emailVerificationsSent;
 
     public FirebaseUser? CurrentUser => _currentUser;
     public bool IsAuthenticated => _currentUser != null;
@@ -117,6 +124,174 @@ public sealed class FakeFirebaseAuth : IFirebaseAuth
         return Task.FromResult(Result<Unit>.Success(Unit.Value));
     }
 
+    /// <summary>
+    /// Makes <see cref="SignInWithCustomTokenAsync"/> sign in <paramref name="user"/> when given <paramref name="customToken"/>.
+    /// Any other token fails with <c>auth/invalid-custom-token</c>.
+    /// </summary>
+    public void ConfigureCustomToken(string customToken, FirebaseUser user)
+    {
+        _customTokens[customToken] = user;
+    }
+
+    /// <summary>
+    /// Sets the server-side copy of a user, which <see cref="ReloadUserAsync"/> returns when that user is signed in.
+    /// Use it to simulate a change made elsewhere, such as the user clicking an email verification link.
+    /// </summary>
+    public void SetServerUser(FirebaseUser user)
+    {
+        _serverUsers[user.Uid] = user;
+    }
+
+    /// <summary>
+    /// Sets custom claims for a user (like the Admin SDK's <c>setCustomUserClaims</c>), reported by
+    /// <see cref="GetIdTokenResultAsync"/>.
+    /// </summary>
+    public void SetCustomClaims(string uid, IReadOnlyDictionary<string, object?> claims)
+    {
+        _customClaims[uid] = claims;
+    }
+
+    public Task<Result<FirebaseUser>> SignInAnonymouslyAsync()
+    {
+        if (TryConsumeSimulatedError(out var error))
+            return Task.FromResult(Result<FirebaseUser>.Failure(error!));
+
+        // Like the JS SDK: an anonymous user who is already signed in is returned as-is.
+        if (_currentUser is { IsAnonymous: true })
+            return Task.FromResult(Result<FirebaseUser>.Success(_currentUser));
+
+        var user = new FirebaseUser
+        {
+            Uid = Guid.NewGuid().ToString(),
+            IsAnonymous = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+            LastSignInAt = DateTimeOffset.UtcNow
+        };
+        _currentUser = user;
+        OnAuthStateChanged?.Invoke(_currentUser);
+        return Task.FromResult(Result<FirebaseUser>.Success(user));
+    }
+
+    public Task<Result<FirebaseUser>> SignInWithCustomTokenAsync(string customToken)
+    {
+        if (TryConsumeSimulatedError(out var error))
+            return Task.FromResult(Result<FirebaseUser>.Failure(error!));
+
+        if (string.IsNullOrWhiteSpace(customToken) || !_customTokens.TryGetValue(customToken, out var user))
+            return Task.FromResult(Result<FirebaseUser>.Failure(new FirebaseError("auth/invalid-custom-token", "The custom token format is incorrect")));
+
+        _currentUser = user;
+        OnAuthStateChanged?.Invoke(_currentUser);
+        return Task.FromResult(Result<FirebaseUser>.Success(user));
+    }
+
+    public Task<Result<Unit>> SendEmailVerificationAsync(string? continueUrl = null)
+    {
+        if (TryConsumeSimulatedError(out var error))
+            return Task.FromResult(Result<Unit>.Failure(error!));
+
+        if (_currentUser == null)
+            return Task.FromResult(Result<Unit>.Failure(new FirebaseError("auth/no-user", "No user is currently signed in")));
+
+        _emailVerificationsSent.Add((_currentUser.Uid, continueUrl));
+        return Task.FromResult(Result<Unit>.Success(Unit.Value));
+    }
+
+    public Task<Result<FirebaseUser>> UpdateProfileAsync(string? displayName = null, string? photoUrl = null)
+    {
+        if (TryConsumeSimulatedError(out var error))
+            return Task.FromResult(Result<FirebaseUser>.Failure(error!));
+
+        if (_currentUser == null)
+            return Task.FromResult(Result<FirebaseUser>.Failure(new FirebaseError("auth/no-user", "No user is currently signed in")));
+
+        var current = _currentUser;
+        var updated = Copy(current,
+            displayName: displayName is null ? current.DisplayName : displayName.Length == 0 ? null : displayName,
+            photoUrl: photoUrl is null ? current.PhotoUrl : photoUrl.Length == 0 ? null : photoUrl);
+        ReplaceStoredUser(updated);
+        _currentUser = updated;
+        OnAuthStateChanged?.Invoke(_currentUser);
+        return Task.FromResult(Result<FirebaseUser>.Success(updated));
+    }
+
+    public Task<Result<FirebaseUser>> ReloadUserAsync()
+    {
+        if (TryConsumeSimulatedError(out var error))
+            return Task.FromResult(Result<FirebaseUser>.Failure(error!));
+
+        if (_currentUser == null)
+            return Task.FromResult(Result<FirebaseUser>.Failure(new FirebaseError("auth/no-user", "No user is currently signed in")));
+
+        if (_serverUsers.TryGetValue(_currentUser.Uid, out var server))
+        {
+            ReplaceStoredUser(server);
+            _currentUser = server;
+        }
+
+        OnAuthStateChanged?.Invoke(_currentUser);
+        return Task.FromResult(Result<FirebaseUser>.Success(_currentUser));
+    }
+
+    public Task<Result<IdTokenResult>> GetIdTokenResultAsync(bool forceRefresh = false)
+    {
+        if (TryConsumeSimulatedError(out var error))
+            return Task.FromResult(Result<IdTokenResult>.Failure(error!));
+
+        if (_currentUser == null)
+            return Task.FromResult(Result<IdTokenResult>.Failure(new FirebaseError("auth/no-user", "No user is currently signed in")));
+
+        var user = _currentUser;
+        var now = DateTimeOffset.UtcNow;
+        var provider = user.IsAnonymous ? "anonymous" : user.Providers.FirstOrDefault() ?? "custom";
+        var claims = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal)
+        {
+            ["sub"] = System.Text.Json.JsonSerializer.SerializeToElement(user.Uid),
+            ["user_id"] = System.Text.Json.JsonSerializer.SerializeToElement(user.Uid),
+            ["email_verified"] = System.Text.Json.JsonSerializer.SerializeToElement(user.IsEmailVerified),
+            ["firebase"] = System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["sign_in_provider"] = provider }),
+        };
+        if (user.Email != null)
+            claims["email"] = System.Text.Json.JsonSerializer.SerializeToElement(user.Email);
+        if (_customClaims.TryGetValue(user.Uid, out var custom))
+        {
+            foreach (var (name, value) in custom)
+                claims[name] = System.Text.Json.JsonSerializer.SerializeToElement(value);
+        }
+
+        return Task.FromResult(Result<IdTokenResult>.Success(new IdTokenResult
+        {
+            Token = _tokenGenerator?.Invoke(user) ?? GenerateDefaultToken(user),
+            AuthTime = user.LastSignInAt ?? now,
+            IssuedAtTime = now,
+            ExpirationTime = now.AddHours(1),
+            SignInProvider = provider,
+            Claims = claims
+        }));
+    }
+
+    private void ReplaceStoredUser(FirebaseUser user)
+    {
+        foreach (var (key, stored) in _users.ToList())
+        {
+            if (stored.User.Uid == user.Uid)
+                _users[key] = (stored.Password, user);
+        }
+    }
+
+    private static FirebaseUser Copy(FirebaseUser u, string? displayName, string? photoUrl) => new()
+    {
+        Uid = u.Uid,
+        Email = u.Email,
+        DisplayName = displayName,
+        PhotoUrl = photoUrl,
+        IsEmailVerified = u.IsEmailVerified,
+        IsAnonymous = u.IsAnonymous,
+        Providers = u.Providers,
+        CreatedAt = u.CreatedAt,
+        LastSignInAt = u.LastSignInAt
+    };
+
     public Task<Result<FirebaseUser>> SignInWithGoogleAsync() => SignInWithOAuthAsync("google");
     public Task<Result<FirebaseUser>> SignInWithGitHubAsync() => SignInWithOAuthAsync("github");
     public Task<Result<FirebaseUser>> SignInWithMicrosoftAsync() => SignInWithOAuthAsync("microsoft");
@@ -191,6 +366,10 @@ public sealed class FakeFirebaseAuth : IFirebaseAuth
         _currentUser = null;
         _simulatedError = null;
         _tokenGenerator = null;
+        _customTokens.Clear();
+        _serverUsers.Clear();
+        _customClaims.Clear();
+        _emailVerificationsSent.Clear();
     }
 
     private bool TryConsumeSimulatedError(out FirebaseError? error)

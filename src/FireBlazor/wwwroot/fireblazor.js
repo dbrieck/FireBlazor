@@ -291,6 +291,97 @@ export async function sendEmailVerification(continueUrl) {
     }
 }
 
+export async function signInWithFacebook() {
+    const { signInWithPopup, FacebookAuthProvider } = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js');
+    try {
+        const provider = new FacebookAuthProvider();
+        const result = await signInWithPopup(firebaseAuth, provider);
+        return { success: true, data: mapUser(result.user) };
+    } catch (error) {
+        return { success: false, error: { code: error.code || 'auth/unknown', message: error.message || String(error) } };
+    }
+}
+
+export async function signInAnonymously() {
+    const { signInAnonymously: fbSignInAnonymously } = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js');
+    try {
+        const result = await fbSignInAnonymously(firebaseAuth);
+        return { success: true, data: mapUser(result.user) };
+    } catch (error) {
+        return { success: false, error: { code: error.code || 'auth/unknown', message: error.message || String(error) } };
+    }
+}
+
+export async function signInWithCustomToken(customToken) {
+    const { signInWithCustomToken: fbSignInWithCustomToken } = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js');
+    try {
+        const result = await fbSignInWithCustomToken(firebaseAuth, customToken);
+        return { success: true, data: mapUser(result.user) };
+    } catch (error) {
+        return { success: false, error: { code: error.code || 'auth/unknown', message: error.message || String(error) } };
+    }
+}
+
+// null/undefined leaves a field unchanged; '' clears it (the SDK deletes a field set to null).
+export async function updateProfile(displayName, photoUrl) {
+    const { updateProfile: fbUpdateProfile } = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js');
+    if (!firebaseAuth?.currentUser) {
+        return { success: false, error: { code: 'auth/no-user', message: 'No user is currently signed in' } };
+    }
+    try {
+        const profile = {};
+        if (displayName !== null && displayName !== undefined) {
+            profile.displayName = displayName === '' ? null : displayName;
+        }
+        if (photoUrl !== null && photoUrl !== undefined) {
+            profile.photoURL = photoUrl === '' ? null : photoUrl;
+        }
+        await fbUpdateProfile(firebaseAuth.currentUser, profile);
+        return { success: true, data: mapUser(firebaseAuth.currentUser) };
+    } catch (error) {
+        return { success: false, error: { code: error.code || 'auth/unknown', message: error.message || String(error) } };
+    }
+}
+
+export async function reloadUser() {
+    if (!firebaseAuth?.currentUser) {
+        return { success: false, error: { code: 'auth/no-user', message: 'No user is currently signed in' } };
+    }
+    try {
+        await firebaseAuth.currentUser.reload();
+        // reload() can sign the user out (disabled or deleted account).
+        if (!firebaseAuth.currentUser) {
+            return { success: false, error: { code: 'auth/no-user', message: 'The user is no longer signed in' } };
+        }
+        return { success: true, data: mapUser(firebaseAuth.currentUser) };
+    } catch (error) {
+        return { success: false, error: { code: error.code || 'auth/unknown', message: error.message || String(error) } };
+    }
+}
+
+export async function getIdTokenResult(forceRefresh = false) {
+    if (!firebaseAuth?.currentUser) {
+        return { success: false, error: { code: 'auth/no-user', message: 'No user is currently signed in' } };
+    }
+    try {
+        const r = await firebaseAuth.currentUser.getIdTokenResult(forceRefresh);
+        return {
+            success: true,
+            data: {
+                token: r.token,
+                authTime: r.authTime,
+                issuedAtTime: r.issuedAtTime,
+                expirationTime: r.expirationTime,
+                signInProvider: r.signInProvider,
+                signInSecondFactor: r.signInSecondFactor,
+                claims: r.claims
+            }
+        };
+    } catch (error) {
+        return { success: false, error: { code: error.code || 'auth/token-error', message: error.message || String(error) } };
+    }
+}
+
 export function getCurrentUser() {
     if (!firebaseAuth || !firebaseAuth.currentUser) return null;
     return mapUser(firebaseAuth.currentUser);
@@ -785,11 +876,11 @@ function mapFirestoreSnapshotDocs(snapshot) {
 }
 
 export async function firestoreCollectionGroupQuery(collectionId, queryParams) {
-    const { collectionGroup, query, where, orderBy, limit, startAt, startAfter, getDocs, documentId } =
+    const { collectionGroup, query, where, orderBy, limit, startAt, startAfter, endAt, endBefore, getDocs, documentId } =
         await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
     try {
         let q = collectionGroup(firebaseFirestore, collectionId);
-        const constraints = await buildFirestoreQueryConstraints(queryParams, { where, orderBy, limit, startAt, startAfter, documentId });
+        const constraints = await buildFirestoreQueryConstraints(queryParams, { where, orderBy, limit, startAt, startAfter, endAt, endBefore, documentId });
         q = query(q, ...constraints);
         const snapshot = await getDocs(q);
 
@@ -804,20 +895,20 @@ export async function firestoreCollectionGroupQuery(collectionId, queryParams) {
 
 // ============ FIRESTORE AGGREGATE QUERIES ============
 
+// Aggregates run over the whole query, not only its where clauses: Firestore applies orderBy, limit and cursors
+// before it counts, sums or averages, so `.Take(10).Aggregate().CountAsync()` is at most 10.
+async function buildAggregateQuery(firestoreModule, path, queryParams) {
+    const { collection, query, where, orderBy, limit, startAt, startAfter, endAt, endBefore, documentId } = firestoreModule;
+    const collRef = collection(firebaseFirestore, ...path.split('/'));
+    const constraints = await buildFirestoreQueryConstraints(queryParams, { where, orderBy, limit, startAt, startAfter, endAt, endBefore, documentId });
+    return constraints.length > 0 ? query(collRef, ...constraints) : collRef;
+}
+
 export async function firestoreCount(path, queryParams) {
-    const { collection, query, where, getCountFromServer } =
-        await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
-
+    const firestoreModule = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
     try {
-        const collRef = collection(firebaseFirestore, ...path.split('/'));
-        let q = collRef;
-
-        if (queryParams?.where) {
-            const constraints = await Promise.all(queryParams.where.map(async w => where(w.field, w.op, await transformFieldValues(w.value))));
-            q = query(collRef, ...constraints);
-        }
-
-        const snapshot = await getCountFromServer(q);
+        const q = await buildAggregateQuery(firestoreModule, path, queryParams);
+        const snapshot = await firestoreModule.getCountFromServer(q);
         return { success: true, data: snapshot.data().count };
     } catch (error) {
         return { success: false, error: { code: error.code || 'firestore/unknown', message: error.message } };
@@ -825,19 +916,10 @@ export async function firestoreCount(path, queryParams) {
 }
 
 export async function firestoreSum(path, field, queryParams) {
-    const { collection, query, where, getAggregateFromServer, sum } =
-        await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
-
+    const firestoreModule = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
     try {
-        const collRef = collection(firebaseFirestore, ...path.split('/'));
-        let q = collRef;
-
-        if (queryParams?.where) {
-            const constraints = await Promise.all(queryParams.where.map(async w => where(w.field, w.op, await transformFieldValues(w.value))));
-            q = query(collRef, ...constraints);
-        }
-
-        const snapshot = await getAggregateFromServer(q, { total: sum(field) });
+        const q = await buildAggregateQuery(firestoreModule, path, queryParams);
+        const snapshot = await firestoreModule.getAggregateFromServer(q, { total: firestoreModule.sum(field) });
         return { success: true, data: snapshot.data().total };
     } catch (error) {
         return { success: false, error: { code: error.code || 'firestore/unknown', message: error.message } };
@@ -845,19 +927,10 @@ export async function firestoreSum(path, field, queryParams) {
 }
 
 export async function firestoreAverage(path, field, queryParams) {
-    const { collection, query, where, getAggregateFromServer, average } =
-        await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
-
+    const firestoreModule = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
     try {
-        const collRef = collection(firebaseFirestore, ...path.split('/'));
-        let q = collRef;
-
-        if (queryParams?.where) {
-            const constraints = await Promise.all(queryParams.where.map(async w => where(w.field, w.op, await transformFieldValues(w.value))));
-            q = query(collRef, ...constraints);
-        }
-
-        const snapshot = await getAggregateFromServer(q, { avg: average(field) });
+        const q = await buildAggregateQuery(firestoreModule, path, queryParams);
+        const snapshot = await firestoreModule.getAggregateFromServer(q, { avg: firestoreModule.average(field) });
         return { success: true, data: snapshot.data().avg };
     } catch (error) {
         return { success: false, error: { code: error.code || 'firestore/unknown', message: error.message } };
@@ -983,12 +1056,14 @@ function mapFirestoreQueryMetadata(snapshot) {
 }
 
 export async function firestoreSubscribeCollection(path, queryParams, dotnetHelper, withMetadata = false) {
-    const { collection, query, where, orderBy, limit, startAt, startAfter, onSnapshot, documentId } = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
+    const { collection, query, where, orderBy, limit, startAt, startAfter, endAt, endBefore, onSnapshot, documentId } = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
     try {
         let q = collection(firebaseFirestore, path);
 
         if (queryParams) {
-            const constraints = await buildFirestoreQueryConstraints(queryParams, { where, orderBy, limit, startAt, startAfter, documentId });
+            // endAt/endBefore must be passed too: without them a listener silently ignores the query's upper bound
+            // and streams more documents than GetAsync returns for the same query.
+            const constraints = await buildFirestoreQueryConstraints(queryParams, { where, orderBy, limit, startAt, startAfter, endAt, endBefore, documentId });
 
             if (constraints.length > 0) {
                 q = query(q, ...constraints);
@@ -1038,13 +1113,13 @@ export async function firestoreSubscribeCollection(path, queryParams, dotnetHelp
 }
 
 export async function firestoreSubscribeCollectionGroup(collectionId, queryParams, dotnetHelper) {
-    const { collectionGroup, query, where, orderBy, limit, startAt, startAfter, onSnapshot, documentId } =
+    const { collectionGroup, query, where, orderBy, limit, startAt, startAfter, endAt, endBefore, onSnapshot, documentId } =
         await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js');
     try {
         let q = collectionGroup(firebaseFirestore, collectionId);
 
         if (queryParams) {
-            const constraints = await buildFirestoreQueryConstraints(queryParams, { where, orderBy, limit, startAt, startAfter, documentId });
+            const constraints = await buildFirestoreQueryConstraints(queryParams, { where, orderBy, limit, startAt, startAfter, endAt, endBefore, documentId });
 
             if (constraints.length > 0) {
                 q = query(q, ...constraints);

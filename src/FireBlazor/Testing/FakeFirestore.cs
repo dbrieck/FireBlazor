@@ -437,13 +437,12 @@ public sealed class FakeFirestore : IFirestore
         return segments.Length >= 2 && segments[^2] == collectionId;
     }
 
-    internal List<JsonElement> GetCollectionRaw(string collectionPath)
+    internal List<JsonElement> GetDocumentsRaw(IEnumerable<string> documentPaths)
     {
         var result = new List<JsonElement>();
-        var prefix = collectionPath + "/";
-        foreach (var (path, json) in _documents)
+        foreach (var path in documentPaths)
         {
-            if (path.StartsWith(prefix) && !path.Substring(prefix.Length).Contains('/'))
+            if (_documents.TryGetValue(path, out var json))
             {
                 result.Add(json);
             }
@@ -645,6 +644,24 @@ internal sealed class FakeCollectionReference<T> : ICollectionReference<T> where
         if (_firestore.TryConsumeSimulatedError(out var error))
             return Task.FromResult(Result<IReadOnlyList<DocumentSnapshot<T>>>.Failure(error!));
 
+        var snapshots = RunQuery().Select(d => new DocumentSnapshot<T>
+        {
+            Id = d.Path.Split('/').Last(),
+            Path = d.Path,
+            Exists = true,
+            Data = d.Data,
+            Metadata = new SnapshotMetadata { IsFromCache = false, HasPendingWrites = false }
+        }).ToList();
+
+        return Task.FromResult(Result<IReadOnlyList<DocumentSnapshot<T>>>.Success(snapshots));
+    }
+
+    /// <summary>
+    /// The documents this query matches, after where, ordering, cursors, skip and limit. Shared by
+    /// <see cref="GetAsync"/> and <see cref="Aggregate"/> so an aggregate counts exactly what a read returns.
+    /// </summary>
+    internal List<(string Path, T? Data)> RunQuery()
+    {
         IEnumerable<(string Path, T? Data)> docs = _firestore.GetCollection<T>(_path);
 
         // Apply where predicates
@@ -672,16 +689,7 @@ internal sealed class FakeCollectionReference<T> : ICollectionReference<T> where
         if (_limit.HasValue)
             result = result.Take(_limit.Value);
 
-        var snapshots = result.Select(d => new DocumentSnapshot<T>
-        {
-            Id = d.Path.Split('/').Last(),
-            Path = d.Path,
-            Exists = true,
-            Data = d.Data,
-            Metadata = new SnapshotMetadata { IsFromCache = false, HasPendingWrites = false }
-        }).ToList();
-
-        return Task.FromResult(Result<IReadOnlyList<DocumentSnapshot<T>>>.Success(snapshots));
+        return result.ToList();
     }
 
     private List<(string Path, T? Data)> ApplyOrdering(List<(string Path, T? Data)> docs)
@@ -836,7 +844,8 @@ internal sealed class FakeCollectionReference<T> : ICollectionReference<T> where
 
     public IAggregateQuery Aggregate()
     {
-        return new FakeAggregateQuery<T>(_firestore, _path);
+        // Firestore aggregates the whole query (where, order, cursors, limit), so the fake does too.
+        return new FakeAggregateQuery<T>(_firestore, () => RunQuery().Select(d => d.Path).ToList());
     }
 
     public ICollectionReference<T> StartAt(params object[] fieldValues)
@@ -900,6 +909,8 @@ internal sealed class FakeCollectionGroupReference<T> : ICollectionGroupReferenc
     private int? _limit;
     private object[]? _startAt;
     private object[]? _startAfter;
+    private object[]? _endAt;
+    private object[]? _endBefore;
 
     public FakeCollectionGroupReference(FakeFirestore firestore, string collectionId)
     {
@@ -914,7 +925,9 @@ internal sealed class FakeCollectionGroupReference<T> : ICollectionGroupReferenc
         List<(string Field, bool Descending)> orderByFields,
         int? limit,
         object[]? startAt,
-        object[]? startAfter)
+        object[]? startAfter,
+        object[]? endAt = null,
+        object[]? endBefore = null)
     {
         _firestore = firestore;
         _collectionId = collectionId;
@@ -923,48 +936,50 @@ internal sealed class FakeCollectionGroupReference<T> : ICollectionGroupReferenc
         _limit = limit;
         _startAt = startAt;
         _startAfter = startAfter;
+        _endAt = endAt;
+        _endBefore = endBefore;
     }
 
     public ICollectionGroupReference<T> Where(Expression<Func<T, bool>> predicate)
     {
         var compiled = predicate.Compile();
         return new FakeCollectionGroupReference<T>(_firestore, _collectionId, [.. _wherePredicates, compiled], _orderByFields,
-            _limit, _startAt, _startAfter);
+            _limit, _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> OrderBy<TKey>(Expression<Func<T, TKey>> keySelector)
     {
         var memberName = GetMemberName(keySelector);
         return new FakeCollectionGroupReference<T>(_firestore, _collectionId, _wherePredicates, [.. _orderByFields, (memberName, false)],
-            _limit, _startAt, _startAfter);
+            _limit, _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> OrderByDescending<TKey>(Expression<Func<T, TKey>> keySelector)
     {
         var memberName = GetMemberName(keySelector);
         return new FakeCollectionGroupReference<T>(_firestore, _collectionId, _wherePredicates, [.. _orderByFields, (memberName, true)],
-            _limit, _startAt, _startAfter);
+            _limit, _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> OrderByDocumentId()
     {
         return new FakeCollectionGroupReference<T>(_firestore, _collectionId, _wherePredicates, [.. _orderByFields, ("__documentId__", false)],
-            _limit, _startAt, _startAfter);
+            _limit, _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> Take(int count)
     {
         return new FakeCollectionGroupReference<T>(_firestore, _collectionId, _wherePredicates, _orderByFields,
-            count, _startAt, _startAfter);
+            count, _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public Task<Result<IReadOnlyList<DocumentSnapshot<T>>>> GetAsync()
     {
-        var hasCursors = _startAt != null || _startAfter != null;
+        var hasCursors = _startAt != null || _startAfter != null || _endAt != null || _endBefore != null;
         if (hasCursors && _orderByFields.Count == 0)
         {
             throw new InvalidOperationException(
-                "Cursor methods (StartAt, StartAfter) require OrderBy to be specified first. " +
+                "Cursor methods (StartAt, StartAfter, EndAt, EndBefore) require OrderBy to be specified first. " +
                 "Firestore cursors are based on field values in the order specified by OrderBy clauses.");
         }
 
@@ -1025,7 +1040,7 @@ internal sealed class FakeCollectionGroupReference<T> : ICollectionGroupReferenc
             throw new ArgumentException("At least one field value is required", nameof(fieldValues));
 
         return new FakeCollectionGroupReference<T>(_firestore, _collectionId, _wherePredicates, _orderByFields,
-            _limit, fieldValues, _startAfter);
+            _limit, fieldValues, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> StartAfter(params object[] fieldValues)
@@ -1035,7 +1050,27 @@ internal sealed class FakeCollectionGroupReference<T> : ICollectionGroupReferenc
             throw new ArgumentException("At least one field value is required", nameof(fieldValues));
 
         return new FakeCollectionGroupReference<T>(_firestore, _collectionId, _wherePredicates, _orderByFields,
-            _limit, _startAt, fieldValues);
+            _limit, _startAt, fieldValues, _endAt, _endBefore);
+    }
+
+    public ICollectionGroupReference<T> EndAt(params object[] fieldValues)
+    {
+        ArgumentNullException.ThrowIfNull(fieldValues);
+        if (fieldValues.Length == 0)
+            throw new ArgumentException("At least one field value is required", nameof(fieldValues));
+
+        return new FakeCollectionGroupReference<T>(_firestore, _collectionId, _wherePredicates, _orderByFields,
+            _limit, _startAt, _startAfter, fieldValues, _endBefore);
+    }
+
+    public ICollectionGroupReference<T> EndBefore(params object[] fieldValues)
+    {
+        ArgumentNullException.ThrowIfNull(fieldValues);
+        if (fieldValues.Length == 0)
+            throw new ArgumentException("At least one field value is required", nameof(fieldValues));
+
+        return new FakeCollectionGroupReference<T>(_firestore, _collectionId, _wherePredicates, _orderByFields,
+            _limit, _startAt, _startAfter, _endAt, fieldValues);
     }
 
     private List<(string Path, T? Data)> ApplyOrdering(List<(string Path, T? Data)> docs)
@@ -1106,6 +1141,8 @@ internal sealed class FakeCollectionGroupReference<T> : ICollectionGroupReferenc
 
             var passesStartAt = true;
             var passesStartAfter = true;
+            var passesEndAt = true;
+            var passesEndBefore = true;
 
             if (_startAt != null && _startAt.Length > 0)
             {
@@ -1127,7 +1164,27 @@ internal sealed class FakeCollectionGroupReference<T> : ICollectionGroupReferenc
                 }
             }
 
-            if (passesStartAt && passesStartAfter)
+            if (_endAt != null && _endAt.Length > 0)
+            {
+                var cursorValue = _endAt[0] as IComparable;
+                if (comparable != null && cursorValue != null)
+                {
+                    var comparison = comparable.CompareTo(cursorValue);
+                    passesEndAt = descending ? comparison >= 0 : comparison <= 0;
+                }
+            }
+
+            if (_endBefore != null && _endBefore.Length > 0)
+            {
+                var cursorValue = _endBefore[0] as IComparable;
+                if (comparable != null && cursorValue != null)
+                {
+                    var comparison = comparable.CompareTo(cursorValue);
+                    passesEndBefore = descending ? comparison > 0 : comparison < 0;
+                }
+            }
+
+            if (passesStartAt && passesStartAfter && passesEndAt && passesEndBefore)
             {
                 result.Add(doc);
             }
@@ -1285,20 +1342,22 @@ internal sealed class FakeTransaction : ITransaction
 internal sealed class FakeAggregateQuery<T> : IAggregateQuery where T : class
 {
     private readonly FakeFirestore _firestore;
-    private readonly string _path;
+    private readonly Func<IReadOnlyList<string>> _matchingPaths;
 
-    public FakeAggregateQuery(FakeFirestore firestore, string path)
+    public FakeAggregateQuery(FakeFirestore firestore, Func<IReadOnlyList<string>> matchingPaths)
     {
         _firestore = firestore;
-        _path = path;
+        _matchingPaths = matchingPaths;
     }
+
+    private List<JsonElement> MatchingDocs() => _firestore.GetDocumentsRaw(_matchingPaths());
 
     public Task<Result<long>> CountAsync()
     {
         if (_firestore.TryConsumeSimulatedError(out var error))
             return Task.FromResult(Result<long>.Failure(error!));
 
-        var docs = _firestore.GetCollectionRaw(_path);
+        var docs = MatchingDocs();
         return Task.FromResult(Result<long>.Success(docs.Count));
     }
 
@@ -1307,7 +1366,7 @@ internal sealed class FakeAggregateQuery<T> : IAggregateQuery where T : class
         if (_firestore.TryConsumeSimulatedError(out var error))
             return Task.FromResult(Result<double>.Failure(error!));
 
-        var docs = _firestore.GetCollectionRaw(_path);
+        var docs = MatchingDocs();
         var fieldName = ToCamelCase(field);
 
         double sum = 0;
@@ -1327,7 +1386,7 @@ internal sealed class FakeAggregateQuery<T> : IAggregateQuery where T : class
         if (_firestore.TryConsumeSimulatedError(out var error))
             return Task.FromResult(Result<double?>.Failure(error!));
 
-        var docs = _firestore.GetCollectionRaw(_path);
+        var docs = MatchingDocs();
         if (docs.Count == 0)
             return Task.FromResult(Result<double?>.Success(null));
 

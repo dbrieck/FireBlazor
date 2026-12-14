@@ -34,6 +34,21 @@ public interface ICollectionGroupReference<T> where T : class
     ICollectionGroupReference<T> Take(int count);
     ICollectionGroupReference<T> StartAt(params object[] fieldValues);
     ICollectionGroupReference<T> StartAfter(params object[] fieldValues);
+
+    /// <summary>
+    /// Creates a query ending at the provided field values (inclusive). Requires an OrderBy.
+    /// The default implementation, used by implementers that predate this member, throws <see cref="NotSupportedException"/>.
+    /// </summary>
+    ICollectionGroupReference<T> EndAt(params object[] fieldValues) =>
+        throw new NotSupportedException($"{GetType().Name} does not implement EndAt for collection-group queries.");
+
+    /// <summary>
+    /// Creates a query ending before the provided field values (exclusive). Requires an OrderBy.
+    /// The default implementation, used by implementers that predate this member, throws <see cref="NotSupportedException"/>.
+    /// </summary>
+    ICollectionGroupReference<T> EndBefore(params object[] fieldValues) =>
+        throw new NotSupportedException($"{GetType().Name} does not implement EndBefore for collection-group queries.");
+
     Task<Result<IReadOnlyList<DocumentSnapshot<T>>>> GetAsync();
     Func<ValueTask> OnSnapshot(Action<IReadOnlyList<DocumentSnapshot<T>>> onNext, Action<Exception>? onError = null);
 }
