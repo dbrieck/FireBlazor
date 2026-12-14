@@ -62,9 +62,65 @@ internal sealed class WasmFirebaseAuth : IFirebaseAuth
         return ProcessAuthResult(result);
     }
 
-    public Task<Result<FirebaseUser>> SignInWithFacebookAsync()
+    public async Task<Result<FirebaseUser>> SignInWithFacebookAsync()
     {
-        throw new NotImplementedException("SignInWithFacebookAsync is not yet supported in WebAssembly.");
+        var result = await _jsInterop.SignInWithFacebookAsync();
+        return ProcessAuthResult(result);
+    }
+
+    public async Task<Result<FirebaseUser>> SignInAnonymouslyAsync()
+    {
+        var result = await _jsInterop.SignInAnonymouslyAsync();
+        return ProcessAuthResult(result);
+    }
+
+    public async Task<Result<FirebaseUser>> SignInWithCustomTokenAsync(string customToken)
+    {
+        if (string.IsNullOrWhiteSpace(customToken))
+            return Result<FirebaseUser>.Failure(new FirebaseError("auth/invalid-custom-token", "A custom token is required."));
+
+        var result = await _jsInterop.SignInWithCustomTokenAsync(customToken);
+        return ProcessAuthResult(result);
+    }
+
+    public async Task<Result<Unit>> SendEmailVerificationAsync(string? continueUrl = null)
+    {
+        var result = await _jsInterop.SendEmailVerificationAsync(continueUrl);
+        if (!result.Success)
+            return Result<Unit>.Failure(new FirebaseError(result.Error?.Code ?? "auth/unknown", result.Error?.Message ?? "Failed to send verification email"));
+
+        return Unit.Value;
+    }
+
+    public async Task<Result<FirebaseUser>> UpdateProfileAsync(string? displayName = null, string? photoUrl = null)
+    {
+        var result = await _jsInterop.UpdateProfileAsync(displayName, photoUrl);
+        return ProcessAuthResult(result);
+    }
+
+    public async Task<Result<FirebaseUser>> ReloadUserAsync()
+    {
+        var result = await _jsInterop.ReloadUserAsync();
+        return ProcessAuthResult(result);
+    }
+
+    public async Task<Result<IdTokenResult>> GetIdTokenResultAsync(bool forceRefresh = false)
+    {
+        var result = await _jsInterop.GetIdTokenResultAsync(forceRefresh);
+        if (!result.Success || result.Data is null)
+            return Result<IdTokenResult>.Failure(new FirebaseError(result.Error?.Code ?? "auth/token-error", result.Error?.Message ?? "Failed to get ID token result"));
+
+        var data = result.Data;
+        return new IdTokenResult
+        {
+            Token = data.Token,
+            AuthTime = ParseDateTime(data.AuthTime),
+            IssuedAtTime = ParseDateTime(data.IssuedAtTime),
+            ExpirationTime = ParseDateTime(data.ExpirationTime),
+            SignInProvider = data.SignInProvider,
+            SignInSecondFactor = data.SignInSecondFactor,
+            Claims = data.Claims ?? new Dictionary<string, System.Text.Json.JsonElement>()
+        };
     }
 
     public async Task<Result<Unit>> SignOutAsync()
