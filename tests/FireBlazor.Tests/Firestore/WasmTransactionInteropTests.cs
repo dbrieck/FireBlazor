@@ -41,7 +41,7 @@ public class WasmTransactionInteropTests
 
     /// <summary>
     /// The expense-approve body: a guarded status flip plus a create-only journal. Returns a failed
-    /// <see cref="Result{T}"/> (not an exception) for every business refusal, as ThisProp callers do.
+    /// <see cref="Result{T}"/> (not an exception) for every business refusal, as callers expect.
     /// </summary>
     private static Func<ITransaction, Task<Result<Unit>>> ApproveBody(WasmFirestore fs) => async tx =>
     {

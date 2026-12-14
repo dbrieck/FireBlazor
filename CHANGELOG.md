@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Auth: anonymous and custom-token sign-in** - `SignInAnonymouslyAsync()` and
+  `SignInWithCustomTokenAsync(token)` wrap the JS SDK's `signInAnonymously` / `signInWithCustomToken`.
+- **Auth: account management** - `SendEmailVerificationAsync(continueUrl)`, `UpdateProfileAsync(displayName, photoUrl)`
+  (`null` leaves a field unchanged, `""` clears it) and `ReloadUserAsync()` (picks up `IsEmailVerified` after the
+  user clicks the link). Each returns the refreshed user and raises `OnAuthStateChanged`.
+- **Auth: decoded ID token** - `GetIdTokenResultAsync(forceRefresh)` returns an `IdTokenResult` with the token,
+  auth/issued/expiry times, sign-in provider, second factor and every claim; `TryGetClaim<T>` reads custom claims.
+- **`ICollectionGroupReference<T>.EndAt` / `EndBefore`** - collection-group queries get the same upper-bound cursors
+  as collection queries, in reads and listeners.
+- All new interface members have default implementations (Auth members fail with `auth/operation-not-supported`;
+  the collection-group cursors throw `NotSupportedException`), so existing implementers and test doubles keep
+  compiling. The WASM implementation and the `FireBlazor.Testing` fakes implement them all. `FakeFirebaseAuth`
+  gains `ConfigureCustomToken`, `SetServerUser`, `SetCustomClaims` and `EmailVerificationsSent` to drive them.
+- **`docs/api-coverage.md`** - a member-by-member map of FireBlazor against the Firebase JS SDK, with the known gaps.
+- **Node test suite for `fireblazor.js`** (`tests/js`) - runs the JS bridge offline against recording stubs of the SDK,
+  plus a CI workflow that runs it with the .NET tests and builds the sample.
+
 - **`ICollectionReference<T>.OnSnapshotWithMetadata`** - A collection listener that also receives the query
   snapshot's `SnapshotMetadata` (`IsFromCache`, `HasPendingWrites`), so a caller can tell an empty result
   the SDK served from its local cache (offline mode after "Could not reach Cloud Firestore backend") from an
@@ -35,6 +52,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns.
 
 ### Fixed
+
+- **Firestore listeners ignored `EndAt` / `EndBefore`** - `fireblazor.js` built the listener query without the
+  end cursors, so `OnSnapshot` / `OnSnapshotWithMetadata` (collections) and collection-group listeners streamed
+  every document past the upper bound while `GetAsync` for the same query stopped at it. Both bounds now apply.
+- **Aggregates ignored everything except `Where`** - `CountAsync` / `SumAsync` / `AverageAsync` dropped `OrderBy`,
+  cursors and `Take`, so `.Take(10).Aggregate().CountAsync()` counted the whole filtered collection. They now
+  aggregate the full query, like the SDK. Note that an `OrderBy` excludes documents missing that field, as it
+  does for reads.
+- **`FakeFirestore` aggregates ignored the query entirely** - even `Where`, so a filtered count in a test returned
+  the collection size. Fake aggregates now run over exactly the documents `GetAsync` returns.
+- **`SignInWithFacebookAsync` threw `NotImplementedException` on WASM** - it now signs in with `FacebookAuthProvider`.
+- **Sample app did not build** - it targeted `net9.0` against the `net10.0`-only library, and the Firestore
+  realtime page assigned the `Func<ValueTask>` unsubscribe handle to an `Action`.
+- **README** - the function-calling sample did not compile (`Tools` takes `Tool`s, `Parameters` a
+  `FunctionParameters`), the badges and requirements claimed .NET 8/9 support, and the LICENSE / CONTRIBUTING
+  links pointed at files that do not exist. The newer README samples are now compiled and run by
+  `ReadmeSnippetTests`.
 
 - **WASM `Where` mistranslated comparisons on `Nullable<T>` and enum members** - the compiler lifts the
   non-null operand of a nullable comparison into a `Convert` node (`x.Flag == true` on a `bool?` is

@@ -4,7 +4,7 @@
 
 A comprehensive, type-safe Firebase SDK for Blazor WebAssembly applications. FireBlazor provides first-class .NET integration with Firebase services including Authentication, Cloud Firestore, Cloud Storage, Realtime Database, App Check, and Firebase AI Logic (Gemini).
 
-[![.NET 8.0+](https://img.shields.io/badge/.NET-8.0%20|%209.0%20|%2010.0-512BD4)](https://dotnet.microsoft.com/)
+[![.NET 10.0](https://img.shields.io/badge/.NET-10.0-512BD4)](https://dotnet.microsoft.com/)
 [![NuGet](https://img.shields.io/nuget/v/FireBlazor.svg)](https://www.nuget.org/packages/FireBlazor)
 [![NuGet Downloads](https://img.shields.io/nuget/dt/FireBlazor.svg)](https://www.nuget.org/packages/FireBlazor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -42,7 +42,7 @@ Check out the [sample application](samples/FireBlazor.Sample.Wasm) to see FireBl
 
 ## Features
 
-- **Firebase Authentication** - Email/password, Google, GitHub, Microsoft OAuth
+- **Firebase Authentication** - Email/password, anonymous, custom tokens, Google, GitHub, Microsoft, Apple and Facebook; email verification, profile updates and decoded ID tokens with custom claims
 - **Cloud Firestore** - LINQ-style queries, real-time subscriptions, transactions, batch operations
 - **Cloud Storage** - File upload/download with progress tracking, metadata management
 - **Realtime Database** - Real-time synchronization, presence detection, offline support
@@ -134,16 +134,49 @@ FireBlazor supports multiple authentication providers:
 var result = await Firebase.Auth.SignInWithEmailAsync("user@example.com", "password");
 var result = await Firebase.Auth.CreateUserWithEmailAsync("user@example.com", "password");
 
-// OAuth Providers
+// OAuth Providers (popup)
 var result = await Firebase.Auth.SignInWithGoogleAsync();
 var result = await Firebase.Auth.SignInWithGitHubAsync();
 var result = await Firebase.Auth.SignInWithMicrosoftAsync();
+var result = await Firebase.Auth.SignInWithAppleAsync();
+var result = await Firebase.Auth.SignInWithFacebookAsync();
+
+// Anonymous (enable it under Authentication > Sign-in method)
+var result = await Firebase.Auth.SignInAnonymouslyAsync();
+
+// Custom token minted by your server with the Firebase Admin SDK
+var result = await Firebase.Auth.SignInWithCustomTokenAsync(customToken);
 
 // Sign Out
 await Firebase.Auth.SignOutAsync();
 
 // Get ID Token
 var tokenResult = await Firebase.Auth.GetIdTokenAsync(forceRefresh: true);
+```
+
+### Account Management
+
+```csharp
+// Send a verification email, then pick up the verified flag once the user clicks the link
+await Firebase.Auth.SendEmailVerificationAsync(continueUrl: "https://your-app.example.com/verified");
+var reloaded = await Firebase.Auth.ReloadUserAsync();
+bool verified = reloaded.IsSuccess && reloaded.Value.IsEmailVerified;
+
+// Update the profile: null leaves a field unchanged, "" clears it
+await Firebase.Auth.UpdateProfileAsync(displayName: "Ada Lovelace");
+await Firebase.Auth.UpdateProfileAsync(photoUrl: "");
+```
+
+### Custom Claims
+
+```csharp
+// forceRefresh after your server changed the user's claims
+var tokenResult = await Firebase.Auth.GetIdTokenResultAsync(forceRefresh: true);
+if (tokenResult.IsSuccess && tokenResult.Value.TryGetClaim<bool>("admin", out var isAdmin) && isAdmin)
+{
+    // show admin UI
+}
+// tokenResult.Value.SignInProvider, .ExpirationTime, .AuthTime, .Claims
 ```
 
 ### User Properties
@@ -186,6 +219,41 @@ var result = await Firebase.Firestore
     .DeleteAsync();
 ```
 
+### Range Queries and Cursors
+
+```csharp
+// Cursors need an OrderBy; values line up with the OrderBy fields
+var january = await Firebase.Firestore
+    .Collection<CalendarEvent>("events")
+    .OrderBy(e => e.StartDate)
+    .StartAt("2026-01-01")
+    .EndAt("2026-01-31")
+    .GetAsync();
+
+// Next page after the last document you showed
+var nextPage = await Firebase.Firestore
+    .Collection<TodoItem>("todos")
+    .OrderBy(t => t.CreatedAt)
+    .StartAfter(lastCreatedAt)
+    .Take(20)
+    .GetAsync();
+```
+
+`Skip()` is not supported on WebAssembly (Firestore has no offset queries); use `StartAfter`.
+
+### Collection Group Queries
+
+```csharp
+// Every "comments" subcollection, whatever its parent document
+var recent = await Firebase.Firestore
+    .CollectionGroup<Comment>("comments")
+    .Where(c => c.AuthorId == userId)
+    .OrderByDescending(c => c.CreatedAt)
+    .EndBefore(cutoff)
+    .Take(25)
+    .GetAsync();
+```
+
 ### Real-time Subscriptions
 
 ```csharp
@@ -199,8 +267,12 @@ var unsubscribe = Firebase.Firestore
         },
         error => Console.WriteLine(error.Message));
 
-// Later: unsubscribe();
+// Later: await unsubscribe();
 ```
+
+Listeners honor the whole query, cursors included, so `OnSnapshot` delivers the same documents as
+`GetAsync` would. To tell a result served from the offline cache from one the server confirmed, use
+`OnSnapshotWithMetadata((docs, metadata) => ...)` and check `metadata?.IsFromCache`.
 
 ### Transactions & Batch Operations
 
@@ -249,7 +321,16 @@ await docRef.UpdateAsync(new { Tags = FieldValue.ArrayRemove("old-tag") });
 var count = await Firebase.Firestore.Collection<Item>("items").Aggregate().CountAsync();
 var total = await Firebase.Firestore.Collection<Order>("orders").Aggregate().SumAsync("amount");
 var avg = await Firebase.Firestore.Collection<Product>("products").Aggregate().AverageAsync("price");
+
+// Aggregates run over the whole query: where, order, cursors and limit
+var openCount = await Firebase.Firestore.Collection<Order>("orders")
+    .Where(o => o.Status == "open")
+    .Aggregate()
+    .CountAsync();
 ```
+
+Note that an `OrderBy` also filters: Firestore leaves out documents that lack the ordered field, in
+aggregates as in reads.
 
 ### Offline Persistence (IndexedDB Cache)
 
@@ -468,15 +549,22 @@ var result = await model.GenerateContentAsync(parts);
 ```csharp
 var config = new GenerationConfig
 {
-    Tools = new[]
-    {
-        new FunctionDeclaration
+    Tools =
+    [
+        Tool.WithFunctions(new FunctionDeclaration
         {
             Name = "get_weather",
             Description = "Get weather for a location",
-            Parameters = new { location = "string" }
-        }
-    }
+            Parameters = new FunctionParameters
+            {
+                Properties = new Dictionary<string, ParameterSchema>
+                {
+                    ["location"] = new() { Type = "string", Description = "City name" }
+                },
+                Required = ["location"]
+            }
+        })
+    ]
 };
 
 var model = Firebase.AI.GetModel("gemini-2.5-flash", config);
@@ -486,10 +574,14 @@ if (result.Value.HasFunctionCalls)
 {
     foreach (var call in result.Value.FunctionCalls)
     {
-        // Handle function call
+        var location = call.GetArgument<string>("location");
+        // Run the function, then send its result back in the conversation
     }
 }
 ```
+
+`FunctionRegistry` can build declarations from methods marked `[AIFunction]` and execute calls for you:
+`registry.RegisterInstance(service)`, `registry.GetDeclarations()`, `await registry.ExecuteAsync(call)`.
 
 ### Grounding with Google Search
 
@@ -663,22 +755,24 @@ Please use [GitHub Issues](https://github.com/mashrulhaque/FireBlazor/issues) fo
 
 ## Requirements
 
-- .NET 8.0, 9.0, or 10.0
-- Blazor WebAssembly
+- .NET 10.0 (the library targets `net10.0` only)
+- Blazor WebAssembly (or a Blazor Hybrid WebView, which runs the same JS bridge)
 - Firebase project with desired services enabled
 
 ## Supported Firebase Services
 
 | Service | Status |
 |---------|--------|
-| Authentication | Full support |
-| Cloud Firestore | Full support |
-| Cloud Storage | Full support |
-| Realtime Database | Full support |
-| App Check | Full support |
-| Firebase AI Logic | Full support |
-| Cloud Messaging | Planned |
-| Remote Config | Planned |
+| Authentication | Core sign-in and account flows (no phone, email link, MFA or account linking yet) |
+| Cloud Firestore | Queries, listeners, transactions, batches, aggregates, offline cache |
+| Cloud Storage | Upload, download, metadata, listing |
+| Realtime Database | Reads, writes, queries, listeners, transactions, presence |
+| App Check | reCAPTCHA v3 / Enterprise, debug provider |
+| Firebase AI Logic | Text, streaming, chat, multimodal, function calling, grounding, Imagen |
+| Cloud Functions, Messaging, Remote Config, Analytics | Not yet |
+
+See [docs/api-coverage.md](docs/api-coverage.md) for a member-by-member comparison with the Firebase JS SDK
+and the known gaps.
 
 ## Community
 
@@ -693,15 +787,22 @@ If FireBlazor helps your project, please consider:
 
 - Giving it a star on GitHub
 - Sharing it with other Blazor developers
-- [Contributing](CONTRIBUTING.md) to the project
+- Contributing fixes and features through pull requests
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) for details.
+MIT License (declared in the package metadata).
 
 ## Contributing
 
-Contributions are welcome! Please read our [contributing guidelines](CONTRIBUTING.md) before submitting PRs.
+Contributions are welcome. Before opening a pull request, run both test suites:
+
+```bash
+dotnet test tests/FireBlazor.Tests
+node --import ./tests/js/register.mjs --test tests/js/*.test.mjs
+```
+
+The Node suite exercises `wwwroot/fireblazor.js` offline against recording stubs of the Firebase JS SDK.
 
 ---
 

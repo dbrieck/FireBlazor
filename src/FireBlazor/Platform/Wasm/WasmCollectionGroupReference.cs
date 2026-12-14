@@ -16,6 +16,8 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
     private int? _limit;
     private object[]? _startAt;
     private object[]? _startAfter;
+    private object[]? _endAt;
+    private object[]? _endBefore;
 
     public WasmCollectionGroupReference(FirebaseJsInterop jsInterop, string collectionId)
     {
@@ -31,7 +33,9 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
         List<OrderByClause> orderByClauses,
         int? limit,
         object[]? startAt = null,
-        object[]? startAfter = null)
+        object[]? startAfter = null,
+        object[]? endAt = null,
+        object[]? endBefore = null)
     {
         _jsInterop = jsInterop;
         _collectionId = collectionId;
@@ -40,6 +44,8 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
         _limit = limit;
         _startAt = startAt;
         _startAfter = startAfter;
+        _endAt = endAt;
+        _endBefore = endBefore;
     }
 
     public ICollectionGroupReference<T> Where(Expression<Func<T, bool>> predicate)
@@ -51,7 +57,7 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
         newClauses.AddRange(visitor.Clauses);
 
         return new WasmCollectionGroupReference<T>(_jsInterop, _collectionId, newClauses, _orderByClauses, _limit,
-            _startAt, _startAfter);
+            _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> OrderBy<TKey>(Expression<Func<T, TKey>> keySelector)
@@ -63,7 +69,7 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
         };
 
         return new WasmCollectionGroupReference<T>(_jsInterop, _collectionId, _whereClauses, newOrderBy, _limit,
-            _startAt, _startAfter);
+            _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> OrderByDescending<TKey>(Expression<Func<T, TKey>> keySelector)
@@ -75,7 +81,7 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
         };
 
         return new WasmCollectionGroupReference<T>(_jsInterop, _collectionId, _whereClauses, newOrderBy, _limit,
-            _startAt, _startAfter);
+            _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> OrderByDocumentId()
@@ -87,23 +93,23 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
         };
 
         return new WasmCollectionGroupReference<T>(_jsInterop, _collectionId, _whereClauses, newOrderBy, _limit,
-            _startAt, _startAfter);
+            _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> Take(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
         return new WasmCollectionGroupReference<T>(_jsInterop, _collectionId, _whereClauses, _orderByClauses, count,
-            _startAt, _startAfter);
+            _startAt, _startAfter, _endAt, _endBefore);
     }
 
     public async Task<Result<IReadOnlyList<DocumentSnapshot<T>>>> GetAsync()
     {
-        var hasCursors = _startAt != null || _startAfter != null;
+        var hasCursors = _startAt != null || _startAfter != null || _endAt != null || _endBefore != null;
         if (hasCursors && _orderByClauses.Count == 0)
         {
             throw new InvalidOperationException(
-                "Cursor methods (StartAt, StartAfter) require OrderBy to be specified first. " +
+                "Cursor methods (StartAt, StartAfter, EndAt, EndBefore) require OrderBy to be specified first. " +
                 "Firestore cursors are based on field values in the order specified by OrderBy clauses.");
         }
 
@@ -134,7 +140,7 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
             throw new ArgumentException("At least one field value is required", nameof(fieldValues));
 
         return new WasmCollectionGroupReference<T>(_jsInterop, _collectionId, _whereClauses, _orderByClauses, _limit,
-            fieldValues, _startAfter);
+            fieldValues, _startAfter, _endAt, _endBefore);
     }
 
     public ICollectionGroupReference<T> StartAfter(params object[] fieldValues)
@@ -144,7 +150,27 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
             throw new ArgumentException("At least one field value is required", nameof(fieldValues));
 
         return new WasmCollectionGroupReference<T>(_jsInterop, _collectionId, _whereClauses, _orderByClauses, _limit,
-            _startAt, fieldValues);
+            _startAt, fieldValues, _endAt, _endBefore);
+    }
+
+    public ICollectionGroupReference<T> EndAt(params object[] fieldValues)
+    {
+        ArgumentNullException.ThrowIfNull(fieldValues);
+        if (fieldValues.Length == 0)
+            throw new ArgumentException("At least one field value is required", nameof(fieldValues));
+
+        return new WasmCollectionGroupReference<T>(_jsInterop, _collectionId, _whereClauses, _orderByClauses, _limit,
+            _startAt, _startAfter, fieldValues, _endBefore);
+    }
+
+    public ICollectionGroupReference<T> EndBefore(params object[] fieldValues)
+    {
+        ArgumentNullException.ThrowIfNull(fieldValues);
+        if (fieldValues.Length == 0)
+            throw new ArgumentException("At least one field value is required", nameof(fieldValues));
+
+        return new WasmCollectionGroupReference<T>(_jsInterop, _collectionId, _whereClauses, _orderByClauses, _limit,
+            _startAt, _startAfter, _endAt, fieldValues);
     }
 
     private object BuildQueryParams()
@@ -159,7 +185,9 @@ internal sealed class WasmCollectionGroupReference<T> : ICollectionGroupReferenc
                 : null,
             limit = _limit,
             startAt = FirestoreQueryValue.NormalizeCursor(_startAt),
-            startAfter = FirestoreQueryValue.NormalizeCursor(_startAfter)
+            startAfter = FirestoreQueryValue.NormalizeCursor(_startAfter),
+            endAt = FirestoreQueryValue.NormalizeCursor(_endAt),
+            endBefore = FirestoreQueryValue.NormalizeCursor(_endBefore)
         };
     }
 

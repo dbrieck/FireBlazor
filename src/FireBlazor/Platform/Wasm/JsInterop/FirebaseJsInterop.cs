@@ -116,6 +116,48 @@ internal sealed class FirebaseJsInterop : IAsyncDisposable
         return await module.InvokeAsync<JsResult<object>>("sendPasswordResetEmail", email);
     }
 
+    public async Task<JsResult<JsUser>> SignInWithFacebookAsync()
+    {
+        var module = await GetModuleAsync();
+        return await module.InvokeAsync<JsResult<JsUser>>("signInWithFacebook");
+    }
+
+    public async Task<JsResult<JsUser>> SignInAnonymouslyAsync()
+    {
+        var module = await GetModuleAsync();
+        return await module.InvokeAsync<JsResult<JsUser>>("signInAnonymously");
+    }
+
+    public async Task<JsResult<JsUser>> SignInWithCustomTokenAsync(string customToken)
+    {
+        var module = await GetModuleAsync();
+        return await module.InvokeAsync<JsResult<JsUser>>("signInWithCustomToken", customToken);
+    }
+
+    public async Task<JsResult<object>> SendEmailVerificationAsync(string? continueUrl)
+    {
+        var module = await GetModuleAsync();
+        return await module.InvokeAsync<JsResult<object>>("sendEmailVerification", continueUrl);
+    }
+
+    public async Task<JsResult<JsUser>> UpdateProfileAsync(string? displayName, string? photoUrl)
+    {
+        var module = await GetModuleAsync();
+        return await module.InvokeAsync<JsResult<JsUser>>("updateProfile", displayName, photoUrl);
+    }
+
+    public async Task<JsResult<JsUser>> ReloadUserAsync()
+    {
+        var module = await GetModuleAsync();
+        return await module.InvokeAsync<JsResult<JsUser>>("reloadUser");
+    }
+
+    public async Task<JsResult<JsIdTokenResult>> GetIdTokenResultAsync(bool forceRefresh)
+    {
+        var module = await GetModuleAsync();
+        return await module.InvokeAsync<JsResult<JsIdTokenResult>>("getIdTokenResult", forceRefresh);
+    }
+
     public async Task<JsUser?> GetCurrentUserAsync()
     {
         var module = await GetModuleAsync();
@@ -720,6 +762,17 @@ internal sealed class JsUser
     public List<string> Providers { get; set; } = [];
     public string? CreatedAt { get; set; }
     public string? LastSignInAt { get; set; }
+}
+
+internal sealed class JsIdTokenResult
+{
+    public string Token { get; set; } = "";
+    public string? AuthTime { get; set; }
+    public string? IssuedAtTime { get; set; }
+    public string? ExpirationTime { get; set; }
+    public string? SignInProvider { get; set; }
+    public string? SignInSecondFactor { get; set; }
+    public Dictionary<string, JsonElement>? Claims { get; set; }
 }
 
 internal sealed class JsDocRef

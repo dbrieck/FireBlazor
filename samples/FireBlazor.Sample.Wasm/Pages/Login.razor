@@ -25,7 +25,41 @@
                         <div class="alert alert-success">
                             <p><strong>Welcome, @(_currentUser.DisplayName ?? _currentUser.Email)!</strong></p>
                             <p class="mb-0">UID: @_currentUser.Uid</p>
+                            @if (_currentUser.IsAnonymous)
+                            {
+                                <p class="mb-0"><span class="badge bg-secondary">Guest</span></p>
+                            }
+                            else if (_currentUser.Email is not null)
+                            {
+                                <p class="mb-0">Email verified: @(_currentUser.IsEmailVerified ? "yes" : "no")</p>
+                            }
                         </div>
+
+                        @if (!string.IsNullOrEmpty(_infoMessage))
+                        {
+                            <div class="alert alert-info">@_infoMessage</div>
+                        }
+
+                        <div class="d-grid gap-2 mb-3">
+                            @if (!_currentUser.IsAnonymous && _currentUser.Email is not null && !_currentUser.IsEmailVerified)
+                            {
+                                <button class="btn btn-outline-primary" @onclick="SendVerification" disabled="@_isLoading">
+                                    Send verification email
+                                </button>
+                                <button class="btn btn-outline-secondary" @onclick="ReloadUser" disabled="@_isLoading">
+                                    I clicked the link (reload)
+                                </button>
+                            }
+                            <button class="btn btn-outline-secondary" @onclick="ShowClaims" disabled="@_isLoading">
+                                Show ID token claims
+                            </button>
+                        </div>
+
+                        @if (_claims is not null)
+                        {
+                            <pre class="small bg-light p-2 border rounded">@_claims</pre>
+                        }
+
                         <button class="btn btn-outline-danger w-100" @onclick="SignOut">
                             Sign Out
                         </button>
@@ -76,6 +110,9 @@
                                 </svg>
                                 Sign in with GitHub
                             </button>
+                            <button class="btn btn-link" @onclick="ContinueAsGuest" disabled="@_isLoading">
+                                Continue as guest (anonymous sign-in)
+                            </button>
                         </div>
                     }
                 </div>
@@ -91,6 +128,8 @@
     private LoginModel _loginModel = new();
     private FirebaseUser? _currentUser;
     private string? _errorMessage;
+    private string? _infoMessage;
+    private string? _claims;
     private bool _isLoading;
 
     protected override async Task OnInitializedAsync()
@@ -192,11 +231,92 @@
         _isLoading = false;
     }
 
+    private async Task ContinueAsGuest()
+    {
+        _isLoading = true;
+        _errorMessage = null;
+
+        // Needs "Anonymous" enabled under Authentication > Sign-in method.
+        var result = await Firebase.Auth.SignInAnonymouslyAsync();
+
+        if (result.IsSuccess)
+        {
+            _currentUser = result.Value;
+            RedirectAfterLogin();
+        }
+        else
+        {
+            _errorMessage = result.Error?.Message;
+        }
+
+        _isLoading = false;
+    }
+
+    private async Task SendVerification()
+    {
+        _isLoading = true;
+        _errorMessage = null;
+
+        var result = await Firebase.Auth.SendEmailVerificationAsync();
+        if (result.IsSuccess)
+            _infoMessage = "Verification email sent. Click the link, then come back and reload.";
+        else
+            _errorMessage = result.Error?.Message;
+
+        _isLoading = false;
+    }
+
+    private async Task ReloadUser()
+    {
+        _isLoading = true;
+        _errorMessage = null;
+
+        var result = await Firebase.Auth.ReloadUserAsync();
+        if (result.IsSuccess)
+        {
+            _currentUser = result.Value;
+            _infoMessage = result.Value.IsEmailVerified ? "Email verified." : "Not verified yet.";
+        }
+        else
+        {
+            _errorMessage = result.Error?.Message;
+        }
+
+        _isLoading = false;
+    }
+
+    private async Task ShowClaims()
+    {
+        _isLoading = true;
+        _errorMessage = null;
+
+        var result = await Firebase.Auth.GetIdTokenResultAsync();
+        if (result.IsSuccess)
+        {
+            var token = result.Value;
+            var lines = new List<string>
+            {
+                $"provider: {token.SignInProvider}",
+                $"expires:  {token.ExpirationTime:u}"
+            };
+            lines.AddRange(token.Claims.Select(c => $"{c.Key}: {c.Value.GetRawText()}"));
+            _claims = string.Join(Environment.NewLine, lines);
+        }
+        else
+        {
+            _errorMessage = result.Error?.Message;
+        }
+
+        _isLoading = false;
+    }
+
     private async Task SignOut()
     {
         _isLoading = true;
         await Firebase.Auth.SignOutAsync();
         _currentUser = null;
+        _claims = null;
+        _infoMessage = null;
         _isLoading = false;
     }
 
