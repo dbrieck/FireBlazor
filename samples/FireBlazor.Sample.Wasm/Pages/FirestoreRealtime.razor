@@ -237,9 +237,9 @@
 
     private async Task Unsubscribe()
     {
-        if (_unsubscribe is not null)
-            await _unsubscribe();
+        var unsubscribe = _unsubscribe;
         _unsubscribe = null;
+        if (unsubscribe is not null) await unsubscribe();
         _isSubscribed = false;
     }
 
@@ -319,9 +319,9 @@
 
     private async Task StopWatchingDocument()
     {
-        if (_unsubscribeDoc is not null)
-            await _unsubscribeDoc();
+        var unsubscribeDoc = _unsubscribeDoc;
         _unsubscribeDoc = null;
+        if (unsubscribeDoc is not null) await unsubscribeDoc();
         _isWatchingDoc = false;
         _watchedDocument = null;
     }
