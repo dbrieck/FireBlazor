@@ -194,6 +194,34 @@
     .OrderByDescending(t =&gt; t.CreatedAt)
     .Take(<span class="number">20</span>)
     .GetAsync();</code></pre>
+
+        <h3>Cursors and Ranges</h3>
+        <p><code>StartAt</code>, <code>StartAfter</code>, <code>EndAt</code> and <code>EndBefore</code> take values that line up with the <code>OrderBy</code> fields, so an <code>OrderBy</code> is required. Use <code>StartAfter</code> for paging; <code>Skip</code> is not supported on WebAssembly because Firestore has no offset queries.</p>
+        <pre><code><span class="comment">// Events in January (ISO date strings sort correctly)</span>
+<span class="keyword">var</span> january = <span class="keyword">await</span> Firebase.Firestore
+    .Collection&lt;<span class="type">CalendarEvent</span>&gt;(<span class="string">"events"</span>)
+    .OrderBy(e =&gt; e.StartDate)
+    .StartAt(<span class="string">"2026-01-01"</span>)
+    .EndAt(<span class="string">"2026-01-31"</span>)
+    .GetAsync();
+
+<span class="comment">// Next page after the last item shown</span>
+<span class="keyword">var</span> nextPage = <span class="keyword">await</span> Firebase.Firestore
+    .Collection&lt;<span class="type">TodoItem</span>&gt;(<span class="string">"todos"</span>)
+    .OrderBy(t =&gt; t.CreatedAt)
+    .StartAfter(lastCreatedAt)
+    .Take(<span class="number">20</span>)
+    .GetAsync();</code></pre>
+
+        <h3>Collection Group Queries</h3>
+        <p><code>CollectionGroup&lt;T&gt;</code> queries every subcollection with the given id, whatever its parent. It supports <code>Where</code>, ordering, <code>Take</code>, all four cursors, <code>GetAsync</code> and <code>OnSnapshot</code>. Firestore may ask you to create a collection-group index the first time.</p>
+        <pre><code><span class="keyword">var</span> recent = <span class="keyword">await</span> Firebase.Firestore
+    .CollectionGroup&lt;<span class="type">Comment</span>&gt;(<span class="string">"comments"</span>)
+    .Where(c =&gt; c.AuthorId == userId)
+    .OrderByDescending(c =&gt; c.CreatedAt)
+    .EndBefore(cutoff)
+    .Take(<span class="number">25</span>)
+    .GetAsync();</code></pre>
       </section>
 
       <!-- Real-time Subscriptions Section -->
@@ -213,8 +241,21 @@
         },
         error =&gt; Console.WriteLine(error.Message));
 
-<span class="comment">// Later: clean up the subscription</span>
-unsubscribe();</code></pre>
+<span class="comment">// Later: clean up the subscription (it returns a ValueTask)</span>
+<span class="keyword">await</span> unsubscribe();</code></pre>
+
+        <p>Listeners apply the whole query, cursors included, so a listener delivers the same documents <code>GetAsync</code> would return.</p>
+
+        <h3>Cached vs. Server-Confirmed Results</h3>
+        <p>While offline, the SDK answers listeners from its local cache. An empty cached result is not proof the collection is empty. <code>OnSnapshotWithMetadata</code> passes the query snapshot's metadata so you can tell the two apart. Treat a <code>null</code> metadata argument as unknown.</p>
+        <pre><code><span class="keyword">var</span> unsubscribe = Firebase.Firestore
+    .Collection&lt;<span class="type">TodoItem</span>&gt;(<span class="string">"todos"</span>)
+    .OnSnapshotWithMetadata((docs, metadata) =&gt;
+    {
+        _items = docs.ToList();
+        _showingCachedData = metadata?.IsFromCache != <span class="keyword">false</span>;
+        InvokeAsync(StateHasChanged);
+    });</code></pre>
 
         <h3>Using with FirebaseComponentBase</h3>
         <p>For automatic subscription cleanup, use the <code>FirebaseComponentBase</code> class:</p>
@@ -383,6 +424,8 @@ unsubscribe();</code></pre>
     .Where(u =&gt; u.IsActive == <span class="keyword">true</span>)
     .Aggregate()
     .CountAsync();</code></pre>
+
+        <p>Aggregates run over the whole query, exactly like a read: <code>Where</code>, <code>OrderBy</code>, cursors and <code>Take</code> all apply. So <code>.Take(10).Aggregate().CountAsync()</code> is at most 10, and an <code>OrderBy</code> leaves out documents that lack the ordered field.</p>
       </section>
 
       <!-- Page Navigation -->

@@ -1,6 +1,6 @@
 @page "/firestore-realtime"
 @inject IFirebase Firebase
-@implements IDisposable
+@implements IAsyncDisposable
 
 <PageTitle>Firestore Realtime - FireBlazor Sample</PageTitle>
 
@@ -194,13 +194,13 @@
     private bool _isSubscribed;
     private int _updateCount;
     private DateTime? _lastUpdate;
-    private Action? _unsubscribe;
+    private Func<ValueTask>? _unsubscribe;
 
     // Document subscription
     private string _watchDocId = "";
     private bool _isWatchingDoc;
     private DocumentSnapshot<ChatMessage>? _watchedDocument;
-    private Action? _unsubscribeDoc;
+    private Func<ValueTask>? _unsubscribeDoc;
 
     protected override async Task OnInitializedAsync()
     {
@@ -235,9 +235,10 @@
         _isSubscribed = true;
     }
 
-    private void Unsubscribe()
+    private async Task Unsubscribe()
     {
-        _unsubscribe?.Invoke();
+        if (_unsubscribe is not null)
+            await _unsubscribe();
         _unsubscribe = null;
         _isSubscribed = false;
     }
@@ -291,11 +292,11 @@
         }
     }
 
-    private void WatchDocument()
+    private async Task WatchDocument()
     {
         if (string.IsNullOrWhiteSpace(_watchDocId)) return;
 
-        StopWatchingDocument();
+        await StopWatchingDocument();
 
         _unsubscribeDoc = Firebase.Firestore
             .Collection<ChatMessage>("realtime-messages")
@@ -316,9 +317,10 @@
         _isWatchingDoc = true;
     }
 
-    private void StopWatchingDocument()
+    private async Task StopWatchingDocument()
     {
-        _unsubscribeDoc?.Invoke();
+        if (_unsubscribeDoc is not null)
+            await _unsubscribeDoc();
         _unsubscribeDoc = null;
         _isWatchingDoc = false;
         _watchedDocument = null;
@@ -336,10 +338,10 @@
         return local.ToString("MMM dd, HH:mm");
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
-        Unsubscribe();
-        StopWatchingDocument();
+        await Unsubscribe();
+        await StopWatchingDocument();
     }
 
     public class ChatMessage

@@ -8,7 +8,7 @@ This directory contains sample applications demonstrating how to use FireBlazor 
 
 ## Prerequisites
 
-1. .NET 9.0 SDK or later
+1. .NET 10 SDK (the sample and the library target `net10.0`)
 2. A Firebase project (create one at [Firebase Console](https://console.firebase.google.com))
 
 ## Firebase Setup
@@ -36,20 +36,26 @@ Enable the services you want to use:
 
 ### 4. Configure the Sample
 
-Update `Program.cs` with your Firebase project configuration:
+`Program.cs` reads its settings from `wwwroot/firebase-credentials.local.json` when that file exists
+(it is gitignored, so your keys stay out of the repo) and falls back to placeholders otherwise.
+Create the file with your web app's config:
 
-```csharp
-builder.Services.AddFirebase(options => options
-    .WithProject("your-project-id")
-    .WithApiKey("your-api-key")
-    .WithAuthDomain("your-project.firebaseapp.com")
-    .WithStorageBucket("your-project.appspot.com")
-    .WithDatabaseUrl("https://your-project.firebaseio.com")
-    .UseAuth()
-    .UseFirestore()
-    .UseStorage()
-    .UseRealtimeDatabase());
+```json
+{
+  "Firebase": {
+    "ProjectId": "your-project-id",
+    "ApiKey": "your-api-key",
+    "AppId": "your-app-id",
+    "AuthDomain": "your-project.firebaseapp.com",
+    "StorageBucket": "your-project.firebasestorage.app",
+    "DatabaseUrl": "https://your-project-default-rtdb.firebaseio.com",
+    "ReCaptchaSiteKey": "your-recaptcha-v3-site-key"
+  }
+}
 ```
+
+The sample turns on App Check with reCAPTCHA v3. Without a real site key, App Check calls fail; either
+register a key or remove `.UseAppCheck(...)` from `Program.cs` while you try things out.
 
 ## Running the Sample
 
@@ -67,10 +73,24 @@ The sample includes the following demonstration pages:
 | Page | Route | Description |
 |------|-------|-------------|
 | Home | `/` | Overview and getting started guide |
-| Login | `/login` | Authentication demo (Email, Google, GitHub) |
-| CRUD | `/crud` | Firestore create, read, update, delete operations |
-| File Upload | `/upload` | Cloud Storage file upload with progress |
-| Realtime DB | `/realtime` | Real-time database messaging demo |
+| Login | `/login` | Email, Google, GitHub and guest (anonymous) sign-in; email verification; ID token claims |
+| Protected | `/protected` | `[Authorize]` page that redirects to login |
+| CRUD | `/crud` | Firestore create, read, update, delete |
+| Firestore Realtime | `/firestore-realtime` | Collection and document listeners |
+| Field Values | `/fieldvalues` | Server timestamps, increments, array union/remove |
+| Batch Writes | `/batchwrites` | Atomic multi-document writes |
+| Transactions | `/transactions` | Read-then-write transactions |
+| Aggregates | `/aggregates` | Count, sum and average queries |
+| Cursor Pagination | `/cursorpagination` | `StartAfter` / `EndBefore` paging |
+| File Upload | `/upload` | Cloud Storage upload with progress |
+| Realtime DB | `/realtime` | Realtime Database messaging |
+| App Check | `/appcheck` | Token status and refresh |
+| AI Demo | `/ai-demo` | Gemini text generation and streaming |
+| Chat Demo | `/chat-demo` | Multi-turn chat |
+| Vision Demo | `/vision` | Image input |
+| Document Demo | `/document-demo` | Document (PDF) input |
+| Imagen | `/imagen-demo` | Image generation |
+| Advanced AI | `/advanced-ai` | Function calling, grounding, safety settings, token counting |
 
 ## Using Firebase Emulators (Optional)
 
@@ -100,6 +120,9 @@ Uncomment the emulator configuration in `Program.cs`:
 - Email/password sign-in and registration
 - Google OAuth popup sign-in
 - GitHub OAuth popup sign-in
+- Guest sign-in (enable **Anonymous** under Authentication > Sign-in method)
+- Email verification and reloading the user to pick up the verified flag
+- Decoded ID token with provider, expiry and custom claims
 - Auth state change listeners
 - Sign out functionality
 

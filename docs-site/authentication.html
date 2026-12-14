@@ -60,8 +60,11 @@
           <li><a href="#overview" class="sidebar-link active">Overview</a></li>
           <li><a href="#email-password" class="sidebar-link">Email/Password</a></li>
           <li><a href="#oauth-providers" class="sidebar-link">OAuth Providers</a></li>
+          <li><a href="#anonymous-custom-token" class="sidebar-link">Anonymous &amp; Custom Token</a></li>
+          <li><a href="#account-management" class="sidebar-link">Account Management</a></li>
           <li><a href="#sign-out" class="sidebar-link">Sign Out</a></li>
           <li><a href="#get-id-token" class="sidebar-link">Get ID Token</a></li>
+          <li><a href="#custom-claims" class="sidebar-link">Custom Claims</a></li>
           <li><a href="#user-properties" class="sidebar-link">User Properties</a></li>
           <li><a href="#auth-state-changes" class="sidebar-link">Auth State Changes</a></li>
         </ul>
@@ -98,7 +101,11 @@
         <li><strong>Google OAuth</strong> - Sign in with Google accounts</li>
         <li><strong>GitHub OAuth</strong> - Sign in with GitHub accounts</li>
         <li><strong>Microsoft OAuth</strong> - Sign in with Microsoft accounts</li>
+        <li><strong>Apple and Facebook</strong> - Sign in with Apple or Facebook accounts</li>
+        <li><strong>Anonymous</strong> - Guest accounts you can keep using across visits</li>
+        <li><strong>Custom tokens</strong> - Tokens your own server mints with the Firebase Admin SDK</li>
       </ul>
+      <p>See the <a href="https://github.com/dbrieck/FireBlazor/blob/master/docs/api-coverage.md">API coverage page</a> for the Firebase Auth features that are not wrapped yet (phone, email link, multi-factor, account linking).</p>
 
       <!-- Email/Password Section -->
       <h2 id="email-password">Email/Password Authentication</h2>
@@ -176,6 +183,40 @@
     Console.<span class="method">WriteLine</span>(<span class="string">$"Signed in as {user.DisplayName}"</span>);
 }</code></pre>
 
+      <h3>Sign In with Apple or Facebook</h3>
+      <p>Apple and Facebook work the same way. Enable each provider in the Firebase console first. If the browser blocks the Apple popup, FireBlazor starts a redirect sign-in and returns the error code <code>auth/redirect-started</code>.</p>
+
+      <pre><code><span class="keyword">var</span> apple = <span class="keyword">await</span> Firebase.Auth.<span class="method">SignInWithAppleAsync</span>();
+<span class="keyword">var</span> facebook = <span class="keyword">await</span> Firebase.Auth.<span class="method">SignInWithFacebookAsync</span>();</code></pre>
+
+      <!-- Anonymous & Custom Token Section -->
+      <h2 id="anonymous-custom-token">Anonymous &amp; Custom Token Sign-In</h2>
+      <p><code>SignInAnonymouslyAsync</code> creates a guest account (enable <em>Anonymous</em> under Authentication &gt; Sign-in method). If a guest is already signed in, the same user is returned.</p>
+
+      <pre><code><span class="keyword">var</span> guest = <span class="keyword">await</span> Firebase.Auth.<span class="method">SignInAnonymouslyAsync</span>();
+<span class="comment">// guest.Value.IsAnonymous == true</span></code></pre>
+
+      <p><code>SignInWithCustomTokenAsync</code> signs in with a token your server created with the Admin SDK, for example after your own login or an SSO exchange.</p>
+
+      <pre><code><span class="keyword">var</span> result = <span class="keyword">await</span> Firebase.Auth.<span class="method">SignInWithCustomTokenAsync</span>(customTokenFromYourServer);</code></pre>
+
+      <!-- Account Management Section -->
+      <h2 id="account-management">Account Management</h2>
+      <h3>Email Verification</h3>
+      <p>Send a verification email, then call <code>ReloadUserAsync</code> once the user says they clicked the link. Reloading refreshes <code>IsEmailVerified</code> and raises <code>OnAuthStateChanged</code>.</p>
+
+      <pre><code><span class="keyword">await</span> Firebase.Auth.<span class="method">SendEmailVerificationAsync</span>(continueUrl: <span class="string">"https://your-app.example.com/verified"</span>);
+
+<span class="comment">// Later, for example when the user returns to the tab</span>
+<span class="keyword">var</span> reloaded = <span class="keyword">await</span> Firebase.Auth.<span class="method">ReloadUserAsync</span>();
+<span class="keyword">bool</span> verified = reloaded.IsSuccess &amp;&amp; reloaded.Value.IsEmailVerified;</code></pre>
+
+      <h3>Update Profile</h3>
+      <p><code>UpdateProfileAsync</code> changes the display name and photo URL. A <code>null</code> argument leaves that field unchanged and an empty string clears it.</p>
+
+      <pre><code><span class="keyword">await</span> Firebase.Auth.<span class="method">UpdateProfileAsync</span>(displayName: <span class="string">"Ada Lovelace"</span>);
+<span class="keyword">await</span> Firebase.Auth.<span class="method">UpdateProfileAsync</span>(photoUrl: <span class="string">""</span>); <span class="comment">// remove the photo</span></code></pre>
+
       <!-- Sign Out Section -->
       <h2 id="sign-out">Sign Out</h2>
       <p>Use <code>SignOutAsync</code> to sign out the current user and clear their authentication state.</p>
@@ -209,6 +250,19 @@ Console.<span class="method">WriteLine</span>(<span class="string">"User signed 
     <span class="keyword">var</span> freshToken = tokenResult.Value;
     <span class="comment">// Token is guaranteed to be freshly retrieved</span>
 }</code></pre>
+
+      <!-- Custom Claims Section -->
+      <h2 id="custom-claims">Custom Claims</h2>
+      <p><code>GetIdTokenResultAsync</code> returns the decoded token: its expiry, the sign-in provider, and every claim, including custom claims set with the Admin SDK's <code>setCustomUserClaims</code>. Pass <code>forceRefresh: true</code> after changing claims so the new token carries them.</p>
+
+      <pre><code><span class="keyword">var</span> tokenResult = <span class="keyword">await</span> Firebase.Auth.<span class="method">GetIdTokenResultAsync</span>(forceRefresh: <span class="keyword">true</span>);
+
+<span class="keyword">if</span> (tokenResult.IsSuccess &amp;&amp; tokenResult.Value.<span class="method">TryGetClaim</span>&lt;<span class="keyword">bool</span>&gt;(<span class="string">"admin"</span>, <span class="keyword">out var</span> isAdmin) &amp;&amp; isAdmin)
+{
+    <span class="comment">// Show admin UI. Enforce the same rule in Security Rules and on your server.</span>
+}
+
+<span class="comment">// Also available: SignInProvider, ExpirationTime, AuthTime, IssuedAtTime, Claims</span></code></pre>
 
       <!-- User Properties Section -->
       <h2 id="user-properties">User Properties</h2>
