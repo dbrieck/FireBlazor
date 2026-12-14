@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
 
   <PropertyGroup>
-    <!-- ThisProp consumes this fork on net10 only; single TFM avoids NU1105 when only the .NET 10 SDK is installed (VS / MAUI iOS restore). -->
+    <!-- Consumers use this fork on net10 only; single TFM avoids NU1105 when only the .NET 10 SDK is installed (VS / MAUI iOS restore). -->
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
